@@ -23,7 +23,7 @@ def _get_gemini_client() -> genai.Client | None:
 
 
 def generate_embedding(text: str) -> list[float] | None:
-    """Generate a 768-dim embedding vector using Gemini text-embedding-004."""
+    """Generate a 768-dim embedding vector using Gemini embedding model."""
     client = _get_gemini_client()
     if not client:
         return None
@@ -31,6 +31,7 @@ def generate_embedding(text: str) -> list[float] | None:
     res = client.models.embed_content(
         model=settings.gemini_embedding_model,
         contents=text,
+        config=types.EmbedContentConfig(output_dimensionality=768),
     )
     if res.embeddings and len(res.embeddings) > 0:
         return list(res.embeddings[0].values)
