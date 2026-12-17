@@ -1,10 +1,13 @@
 import json
+import logging
 import time
 from dataclasses import dataclass
 from google import genai
 from google.genai import types
 
 from app.core.config import get_settings
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -28,13 +31,17 @@ def generate_embedding(text: str) -> list[float] | None:
     if not client:
         return None
     settings = get_settings()
-    res = client.models.embed_content(
-        model=settings.gemini_embedding_model,
-        contents=text,
-        config=types.EmbedContentConfig(output_dimensionality=768),
-    )
-    if res.embeddings and len(res.embeddings) > 0:
-        return list(res.embeddings[0].values)
+    try:
+        res = client.models.embed_content(
+            model=settings.gemini_embedding_model,
+            contents=text,
+            config=types.EmbedContentConfig(output_dimensionality=768),
+        )
+        if res.embeddings and len(res.embeddings) > 0:
+            return list(res.embeddings[0].values)
+    except Exception as exc:
+        logger.warning("Gemini embed_content failed: %s", type(exc).__name__)
+        return None
     return None
 
 
@@ -86,14 +93,26 @@ def generate_rag_answer(question: str, chunks: list[dict]) -> RagResponse:
 
     settings = get_settings()
     prompt = f"Question: {question}\n\nAuthorized Campus Sources:\n{context_text}"
-    response = client.models.generate_content(
-        model=settings.gemini_chat_model,
-        contents=prompt,
-        config=types.GenerateContentConfig(
-            system_instruction=system_instruction,
-            temperature=0.1,
-        ),
-    )
+    try:
+        response = client.models.generate_content(
+            model=settings.gemini_chat_model,
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                system_instruction=system_instruction,
+                temperature=0.1,
+            ),
+        )
+    except Exception as exc:
+        logger.warning("Gemini generate_content (RAG) failed: %s", type(exc).__name__)
+        return RagResponse(
+            answer=(
+                "AI answer generation is temporarily unavailable due to a Gemini API error. "
+                "Here are the top matching institutional passages retrieved from the Knowledge Base (see citations below)."
+            ),
+            insufficient_evidence=False,
+            latency_ms=int((time.perf_counter() - start) * 1000),
+            token_usage=0,
+        )
 
     answer_text = (response.text or "").strip()
     insufficient = any(
@@ -127,12 +146,16 @@ def explain_policy_diff(base_title: str, target_title: str, diff_items: list[dic
         f"'{base_title}' and '{target_title}'. Only explain the differences shown below; do not invent changes.\n\n"
         f"{summary_payload}"
     )
-    res = client.models.generate_content(
-        model=settings.gemini_chat_model,
-        contents=prompt,
-        config=types.GenerateContentConfig(temperature=0.2),
-    )
-    return (res.text or "").strip()
+    try:
+        res = client.models.generate_content(
+            model=settings.gemini_chat_model,
+            contents=prompt,
+            config=types.GenerateContentConfig(temperature=0.2),
+        )
+        return (res.text or "").strip()
+    except Exception as exc:
+        logger.warning("Gemini generate_content (policy diff) failed: %s", type(exc).__name__)
+        return "Deterministic diff completed, but AI summary generation is temporarily unavailable due to a Gemini API error."
 
 
 def extract_invoice_fields(image_bytes: bytes, mime_type: str) -> dict:
@@ -154,14 +177,25 @@ def extract_invoice_fields(image_bytes: bytes, mime_type: str) -> dict:
         "product_name (string|null), brand_model (string|null), purchase_price (number|null), "
         "purchase_date (YYYY-MM-DD string|null), retailer (string|null). Return ONLY valid JSON."
     )
-    res = client.models.generate_content(
-        model=settings.gemini_chat_model,
-        contents=[
-            types.Part.from_bytes(data=image_bytes, mime_type=mime_type),
-            prompt,
-        ],
-        config=types.GenerateContentConfig(temperature=0.0, response_mime_type="application/json"),
-    )
+    try:
+        res = client.models.generate_content(
+            model=settings.gemini_chat_model,
+            contents=[
+                types.Part.from_bytes(data=image_bytes, mime_type=mime_type),
+                prompt,
+            ],
+            config=types.GenerateContentConfig(temperature=0.0, response_mime_type="application/json"),
+        )
+    except Exception as exc:
+        logger.warning("Gemini generate_content (invoice OCR) failed: %s", type(exc).__name__)
+        return {
+            "product_name": None,
+            "brand_model": None,
+            "purchase_price": None,
+            "purchase_date": None,
+            "retailer": None,
+            "note": "Invoice OCR is temporarily unavailable due to a Gemini API error; please enter invoice fields manually.",
+        }
     try:
         return json.loads(res.text or "{}")
     except json.JSONDecodeError:

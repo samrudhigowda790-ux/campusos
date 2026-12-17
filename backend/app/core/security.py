@@ -1,5 +1,8 @@
 from dataclasses import dataclass
+import json
+import time
 from typing import Annotated
+import urllib.request
 
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -12,6 +15,9 @@ from app.core.supabase_client import get_supabase_admin
 
 bearer_scheme = HTTPBearer(auto_error=False)
 limiter = Limiter(key_func=get_remote_address)
+
+_JWKS_CACHE: dict[str, tuple[float, list[dict]]] = {}
+_JWKS_TTL_SECONDS = 300
 
 
 @dataclass
@@ -26,27 +32,93 @@ class AuthenticatedUser:
         return "admin" in self.roles
 
 
-def decode_supabase_jwt(token: str) -> dict:
-    """Verify and decode a Supabase JWT using SUPABASE_JWT_SECRET."""
-    settings = get_settings()
-    if not settings.supabase_jwt_secret:
+def _get_jwks_keys(jwks_url: str) -> list[dict]:
+    """Fetch and cache Supabase JWKS public keys."""
+    now = time.monotonic()
+    cached = _JWKS_CACHE.get(jwks_url)
+    if cached and (now - cached[0]) < _JWKS_TTL_SECONDS:
+        return cached[1]
+    try:
+        with urllib.request.urlopen(jwks_url, timeout=5) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        keys = data.get("keys")
+        if not isinstance(keys, list):
+            raise ValueError("Invalid JWKS payload")
+        _JWKS_CACHE[jwks_url] = (now, keys)
+        return keys
+    except Exception as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="SUPABASE_JWT_SECRET is not configured on the backend.",
-        )
+            detail="Unable to fetch JWKS for token verification.",
+        ) from exc
+
+
+def decode_supabase_jwt(token: str) -> dict:
+    """Verify and decode a Supabase JWT using JWKS (ES256) or legacy HS256."""
+    settings = get_settings()
     try:
-        payload = jwt.decode(
-            token,
-            settings.supabase_jwt_secret,
-            algorithms=["HS256"],
-            audience="authenticated",
-        )
-        return payload
+        header = jwt.get_unverified_header(token)
     except JWTError as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or expired authentication token.",
         ) from exc
+
+    alg = header.get("alg")
+    if alg == "ES256":
+        if not settings.supabase_url:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="SUPABASE_URL is not configured on the backend.",
+            )
+        base_url = settings.supabase_url.rstrip("/")
+        jwks_url = f"{base_url}/auth/v1/.well-known/jwks.json"
+        expected_issuer = f"{base_url}/auth/v1"
+        keys = _get_jwks_keys(jwks_url)
+        kid = header.get("kid")
+        matching_key = next((k for k in keys if k.get("kid") == kid), None) if kid else None
+        if not matching_key:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid or expired authentication token.",
+            )
+        try:
+            return jwt.decode(
+                token,
+                matching_key,
+                algorithms=["ES256"],
+                audience="authenticated",
+                issuer=expected_issuer,
+            )
+        except JWTError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid or expired authentication token.",
+            ) from exc
+
+    if alg == "HS256":
+        if not settings.supabase_jwt_secret:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="SUPABASE_JWT_SECRET is not configured on the backend.",
+            )
+        try:
+            return jwt.decode(
+                token,
+                settings.supabase_jwt_secret,
+                algorithms=["HS256"],
+                audience="authenticated",
+            )
+        except JWTError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid or expired authentication token.",
+            ) from exc
+
+    raise HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Unsupported authentication token algorithm.",
+    )
 
 
 def get_current_user(
