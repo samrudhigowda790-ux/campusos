@@ -1,10 +1,10 @@
 from dataclasses import asdict
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
-from app.core.security import AuthenticatedUser, get_current_user
+from app.core.security import AuthenticatedUser, get_current_user, limiter
 from app.core.supabase_client import get_supabase_admin
 from app.services.ai_service import explain_policy_diff
 from app.services.policy_diff_service import compute_deterministic_diff
@@ -18,7 +18,9 @@ class PolicyCompareRequest(BaseModel):
 
 
 @router.post("/compare")
+@limiter.limit("20/minute")
 def compare_policies(
+    request: Request,
     payload: PolicyCompareRequest,
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
 ) -> dict:

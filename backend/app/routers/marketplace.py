@@ -5,7 +5,8 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile, status
 from pydantic import BaseModel, Field
 
-from app.core.security import AuthenticatedUser, get_current_user, limiter
+from app.core.audit import record_audit_log
+from app.core.security import AuthenticatedUser, get_client_ip, get_current_user, limiter
 from app.core.supabase_client import get_supabase_admin
 from app.services.ai_service import extract_invoice_fields
 from app.services.image_validator_service import validate_marketplace_image, verify_mandatory_three_views
@@ -205,6 +206,14 @@ async def extract_private_invoice(
     supabase.storage.from_("purchase-proofs").upload(storage_path, raw_bytes, {"content-type": mime})
 
     extracted = extract_invoice_fields(raw_bytes, mime)
+    record_audit_log(
+        user.id,
+        "invoice_ocr",
+        "purchase_proof",
+        None,
+        {"mime_type": mime},
+        get_client_ip(request),
+    )
     return {
         "storage_path": storage_path,
         "extracted": extracted,
@@ -257,7 +266,9 @@ def estimate_fair_price(
 
 
 @router.post("/listings", status_code=status.HTTP_201_CREATED)
+@limiter.limit("10/minute")
 def create_listing(
+    request: Request,
     payload: ListingCreateRequest,
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
 ) -> dict:
@@ -305,11 +316,20 @@ def create_listing(
         for img in payload.images
     ]
     supabase.table("listing_images").insert(image_rows).execute()
+    record_audit_log(
+        user.id,
+        "create_listing",
+        "marketplace_listing",
+        created["id"],
+        {"category": payload.category},
+        get_client_ip(request),
+    )
     return {"item": created}
 
 
 @router.post("/listings/{listing_id}/report", status_code=status.HTTP_201_CREATED)
 def report_listing(
+    request: Request,
     listing_id: str,
     payload: ReportListingRequest,
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
@@ -326,6 +346,14 @@ def report_listing(
             }
         )
         .execute()
+    )
+    record_audit_log(
+        user.id,
+        "report_listing",
+        "marketplace_listing",
+        listing_id,
+        {},
+        get_client_ip(request),
     )
     return {"item": (res.data or [None])[0]}
 

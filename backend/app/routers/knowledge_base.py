@@ -142,6 +142,7 @@ def update_document_status(
 
 @router.get("/documents/{doc_id}/download")
 def get_document_signed_url(
+    request: Request,
     doc_id: str,
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
 ) -> dict:
@@ -154,6 +155,14 @@ def get_document_signed_url(
         raise HTTPException(status_code=403, detail="You are not authorized to access this document.")
 
     signed = supabase.storage.from_("campus-documents").create_signed_url(doc["file_path"], 300)
+    record_audit_log(
+        user.id,
+        "download_document",
+        "document",
+        doc_id,
+        {"title": doc.get("title")},
+        get_client_ip(request),
+    )
     return {"signed_url": signed.get("signedURL") or signed.get("signedUrl"), "expires_in_seconds": 300}
 
 

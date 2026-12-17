@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { AlertTriangle, Loader2, Lock } from "lucide-react";
@@ -9,8 +9,14 @@ import { useAuth } from "@/components/AuthProvider";
 
 export default function LoginPage() {
   const router = useRouter();
-  const { configured, refreshUser } = useAuth();
+  const { user, loading: authLoading, configured, refreshUser } = useAuth();
   const [mode, setMode] = useState<"signin" | "signup">("signin");
+
+  useEffect(() => {
+    if (!authLoading && user) {
+      router.replace("/dashboard");
+    }
+  }, [authLoading, user, router]);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [fullName, setFullName] = useState("");
@@ -38,7 +44,7 @@ export default function LoginPage() {
         });
         if (signInErr) throw signInErr;
         await refreshUser();
-        router.push("/dashboard");
+        router.replace("/dashboard");
       } else {
         const { error: signUpErr } = await supabase.auth.signUp({
           email,
