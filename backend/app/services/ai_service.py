@@ -130,34 +130,6 @@ def generate_rag_answer(question: str, chunks: list[dict]) -> RagResponse:
     )
 
 
-def explain_policy_diff(base_title: str, target_title: str, diff_items: list[dict]) -> str:
-    """Use Gemini to explain deterministic policy differences without inventing changes."""
-    if not diff_items:
-        return "No textual differences were detected between the selected policy versions."
-
-    client = _get_gemini_client()
-    if not client:
-        return "Deterministic diff completed. Configure GEMINI_API_KEY for an AI-generated summary of these changes."
-
-    settings = get_settings()
-    summary_payload = json.dumps(diff_items[:25], indent=2)
-    prompt = (
-        f"Explain the practical impact of the following deterministic policy differences between "
-        f"'{base_title}' and '{target_title}'. Only explain the differences shown below; do not invent changes.\n\n"
-        f"{summary_payload}"
-    )
-    try:
-        res = client.models.generate_content(
-            model=settings.gemini_chat_model,
-            contents=prompt,
-            config=types.GenerateContentConfig(temperature=0.2),
-        )
-        return (res.text or "").strip()
-    except Exception as exc:
-        logger.warning("Gemini generate_content (policy diff) failed: %s", type(exc).__name__)
-        return "Deterministic diff completed, but AI summary generation is temporarily unavailable due to a Gemini API error."
-
-
 def extract_invoice_fields(image_bytes: bytes, mime_type: str) -> dict:
     """Use Gemini multimodal OCR to extract structured purchase proof fields."""
     client = _get_gemini_client()

@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState, useCallback } from "react";
 import Link from "next/link";
-import { AlertCircle, Bell, BookOpen, Bot, Calendar, Clock, FileDiff, Search, ShoppingBag } from "lucide-react";
+import { AlertCircle, Bell, BookOpen, Bot, Calendar, Clock, Search, ShoppingBag } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/StateViews";
 import { apiFetch } from "@/lib/api";
@@ -29,7 +29,6 @@ interface CampusEvent {
 const QUICK_LINKS = [
   { label: "AI Assistant", href: "/assistant", icon: Bot, desc: "Ask policy & academic questions" },
   { label: "Knowledge Base", href: "/knowledge", icon: BookOpen, desc: "Browse official circulars" },
-  { label: "Policy Diff", href: "/policies", icon: FileDiff, desc: "Compare document versions" },
   { label: "Evidence Explorer", href: "/evidence", icon: Search, desc: "Search exact passages" },
   { label: "Marketplace", href: "/marketplace", icon: ShoppingBag, desc: "Buy & sell campus gear" },
 ];
