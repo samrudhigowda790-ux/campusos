@@ -7,7 +7,6 @@ import {
   Activity,
   BookOpen,
   Bot,
-  FileDiff,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -28,7 +27,6 @@ const STUDENT_NAV: NavItem[] = [
   { label: "Command Centre", href: "/dashboard", icon: LayoutDashboard },
   { label: "AI Campus Assistant", href: "/assistant", icon: Bot },
   { label: "Knowledge Base", href: "/knowledge", icon: BookOpen },
-  { label: "Policy Intelligence", href: "/policies", icon: FileDiff },
   { label: "Evidence Explorer", href: "/evidence", icon: Search },
   { label: "Campus Marketplace", href: "/marketplace", icon: ShoppingBag },
 ];

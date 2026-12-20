@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ArrowRight, BookOpen, Bot, FileDiff, ShieldCheck, ShoppingBag, Sparkles } from "lucide-react";
+import { ArrowRight, BookOpen, Bot, ShieldCheck, ShoppingBag, Sparkles } from "lucide-react";
 
 const FEATURES = [
   {
@@ -16,11 +16,6 @@ const FEATURES = [
     title: "Knowledge Base & Evidence",
     description: "Hybrid vector + keyword search across published institutional circulars, syllabi, and handbooks.",
     icon: BookOpen,
-  },
-  {
-    title: "Policy Intelligence",
-    description: "Deterministic line-by-line policy comparison paired with clear AI explanations of what changed.",
-    icon: FileDiff,
   },
   {
     title: "Campus Marketplace",
@@ -74,7 +69,7 @@ export default function LandingPage() {
             </h1>
             <p className="mt-5 text-lg text-slate-400 leading-relaxed">
               Campus OS brings verified institutional documents, citation-backed AI assistance,
-              deterministic policy diffs, and a transparent peer-to-peer marketplace into a single
+              evidence search, and a transparent peer-to-peer marketplace into a single
               role-secured platform.
             </p>
             <div className="mt-8 flex flex-wrap gap-4">
