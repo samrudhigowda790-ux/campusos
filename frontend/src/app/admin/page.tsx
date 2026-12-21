@@ -34,8 +34,28 @@ interface UserItem {
   id: string;
   email: string;
   full_name: string;
+  is_active?: boolean;
   user_roles?: { roles?: { name: string } | null }[];
 }
+
+interface AdminListingItem {
+  id: string;
+  title: string;
+  category: string;
+  asking_price: number;
+  status: string;
+  profiles?: { email: string; full_name: string } | null;
+}
+
+const REPORT_STATUS_LABELS: Record<string, string> = {
+  open: "Pending",
+  pending: "Pending",
+  reviewed: "Under Review",
+  under_review: "Under Review",
+  resolved: "Resolved",
+  dismissed: "Rejected",
+  rejected: "Rejected",
+};
 
 export default function AdminDashboardPage() {
   const { user, loading: authLoading } = useAuth();
@@ -43,6 +63,7 @@ export default function AdminDashboardPage() {
   const [reports, setReports] = useState<ReportItem[]>([]);
   const [logs, setLogs] = useState<AuditLogItem[]>([]);
   const [users, setUsers] = useState<UserItem[]>([]);
+  const [listings, setListings] = useState<AdminListingItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
@@ -63,16 +84,18 @@ export default function AdminDashboardPage() {
     setLoading(true);
     setError(null);
     try {
-      const [ov, rep, aud, usr] = await Promise.all([
+      const [ov, rep, aud, usr, lst] = await Promise.all([
         apiFetch<AdminOverview>("/api/v1/admin/overview"),
         apiFetch<{ items: ReportItem[] }>("/api/v1/admin/reports"),
         apiFetch<{ items: AuditLogItem[] }>("/api/v1/admin/audit-logs"),
         apiFetch<{ items: UserItem[] }>("/api/v1/admin/users"),
+        apiFetch<{ items: AdminListingItem[] }>("/api/v1/admin/listings"),
       ]);
       setOverview(ov);
       setReports(rep.items);
       setLogs(aud.items);
       setUsers(usr.items);
+      setListings(lst.items);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Failed to load admin console.");
     } finally {
@@ -174,11 +197,42 @@ export default function AdminDashboardPage() {
     }
   };
 
-  const moderateReport = async (reportId: string, removeListing: boolean) => {
+  const toggleUserStatus = async (userId: string, nextActive: boolean) => {
+    setError(null);
+    setSuccess(null);
+    try {
+      await apiFetch(`/api/v1/admin/users/${userId}/status`, {
+        method: "PATCH",
+        body: JSON.stringify({ is_active: nextActive }),
+      });
+      setSuccess(nextActive ? "User account activated." : "User account deactivated.");
+      loadAdmin();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Status update failed.");
+    }
+  };
+
+  const removeListing = async (listingId: string) => {
+    setError(null);
+    setSuccess(null);
+    try {
+      await apiFetch(`/api/v1/admin/listings/${listingId}/remove`, { method: "PATCH" });
+      setSuccess("Listing removed.");
+      loadAdmin();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to remove listing.");
+    }
+  };
+
+  const moderateReport = async (
+    reportId: string,
+    nextStatus: "reviewed" | "resolved" | "dismissed",
+    removeListingFlag: boolean
+  ) => {
     try {
       await apiFetch(`/api/v1/admin/reports/${reportId}`, {
         method: "PATCH",
-        body: JSON.stringify({ status: "resolved", remove_listing: removeListing }),
+        body: JSON.stringify({ status: nextStatus, remove_listing: removeListingFlag }),
       });
       loadAdmin();
     } catch (err: unknown) {
@@ -223,6 +277,36 @@ export default function AdminDashboardPage() {
                 </div>
               </div>
             )}
+
+            <div className="rounded-xl border border-slate-800 bg-[#0f172a] p-5 space-y-3">
+              <h2 className="text-sm font-semibold text-white">Marketplace Listings</h2>
+              {listings.length === 0 ? (
+                <p className="text-xs text-slate-400">No marketplace listings.</p>
+              ) : (
+                <div className="space-y-2">
+                  {listings.slice(0, 15).map((l) => (
+                    <div key={l.id} className="rounded-lg border border-slate-800 bg-[#080d1a] p-3 text-xs flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <span className="font-medium text-white">{l.title}</span>
+                        <span className="text-slate-400 ml-2">({l.category} · ₹{l.asking_price})</span>
+                        <span className="text-slate-500 ml-2">Seller: {l.profiles?.full_name || l.profiles?.email || "Unknown"}</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className="uppercase text-amber-400">{l.status}</span>
+                        {l.status !== "removed" && (
+                          <button
+                            onClick={() => removeListing(l.id)}
+                            className="px-2.5 py-1 rounded bg-rose-500/20 text-rose-300 hover:bg-rose-500/30"
+                          >
+                            Remove
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
               <form onSubmit={publishAnnouncement} className="rounded-xl border border-slate-800 bg-[#0f172a] p-5 space-y-3">
@@ -323,16 +407,55 @@ export default function AdminDashboardPage() {
                         </div>
                         <div className="flex items-center gap-2">
                           <span className="uppercase text-amber-400">{currentRole}</span>
+                          <span className={u.is_active !== false ? "text-emerald-400" : "text-rose-400"}>
+                            {u.is_active !== false ? "Active" : "Deactivated"}
+                          </span>
                           <button
                             onClick={() => updateUserRole(u.id, currentRole === "admin" ? "student" : "admin")}
                             className="px-2.5 py-1 rounded bg-slate-800 text-slate-200 hover:bg-slate-700"
                           >
                             Switch to {currentRole === "admin" ? "student" : "admin"}
                           </button>
+                          <button
+                            onClick={() => toggleUserStatus(u.id, u.is_active === false)}
+                            className="px-2.5 py-1 rounded bg-slate-800 text-slate-200 hover:bg-slate-700"
+                          >
+                            {u.is_active !== false ? "Deactivate" : "Activate"}
+                          </button>
                         </div>
                       </div>
                     );
                   })}
+                </div>
+              )}
+            </div>
+
+            <div className="rounded-xl border border-slate-800 bg-[#0f172a] p-5 space-y-3">
+              <h2 className="text-sm font-semibold text-white">Marketplace Listings</h2>
+              {listings.length === 0 ? (
+                <p className="text-xs text-slate-400">No marketplace listings.</p>
+              ) : (
+                <div className="space-y-2">
+                  {listings.slice(0, 15).map((l) => (
+                    <div key={l.id} className="rounded-lg border border-slate-800 bg-[#080d1a] p-3 text-xs flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <span className="font-medium text-white">{l.title}</span>
+                        <span className="text-slate-400 ml-2">({l.category} · ₹{l.asking_price})</span>
+                        <span className="text-slate-500 ml-2">Seller: {l.profiles?.full_name || l.profiles?.email || "Unknown"}</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className="uppercase text-amber-400">{l.status}</span>
+                        {l.status !== "removed" && (
+                          <button
+                            onClick={() => removeListing(l.id)}
+                            className="px-2.5 py-1 rounded bg-rose-500/20 text-rose-300 hover:bg-rose-500/30"
+                          >
+                            Remove
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
                 </div>
               )}
             </div>
@@ -347,22 +470,38 @@ export default function AdminDashboardPage() {
                     <div key={r.id} className="rounded-lg border border-slate-800 bg-[#080d1a] p-3.5 text-xs space-y-2">
                       <div className="flex justify-between">
                         <span className="font-semibold text-white">{r.marketplace_listings?.title || "Listing"}</span>
-                        <span className="uppercase text-amber-400">{r.status}</span>
+                        <span className="uppercase text-amber-400">
+                          {REPORT_STATUS_LABELS[r.status] || r.status}
+                        </span>
                       </div>
                       <p className="text-slate-400">{r.reason}: {r.details}</p>
-                      {r.status === "open" && (
-                        <div className="flex gap-2">
+                      {(r.status === "open" || r.status === "reviewed") && (
+                        <div className="flex flex-wrap gap-2">
+                          {r.status === "open" && (
+                            <button
+                              onClick={() => moderateReport(r.id, "reviewed", false)}
+                              className="px-2.5 py-1 rounded bg-amber-500/20 text-amber-300"
+                            >
+                              Under Review
+                            </button>
+                          )}
                           <button
-                            onClick={() => moderateReport(r.id, true)}
+                            onClick={() => moderateReport(r.id, "resolved", true)}
                             className="px-2.5 py-1 rounded bg-rose-500/20 text-rose-300"
                           >
-                            Remove Listing
+                            Resolve &amp; Remove Listing
                           </button>
                           <button
-                            onClick={() => moderateReport(r.id, false)}
-                            className="px-2.5 py-1 rounded bg-slate-800 text-slate-300"
+                            onClick={() => moderateReport(r.id, "resolved", false)}
+                            className="px-2.5 py-1 rounded bg-emerald-500/20 text-emerald-300"
                           >
-                            Resolve Without Removal
+                            Resolve
+                          </button>
+                          <button
+                            onClick={() => moderateReport(r.id, "dismissed", false)}
+                            className="px-2.5 py-1 rounded bg-slate-700 text-slate-300"
+                          >
+                            Reject
                           </button>
                         </div>
                       )}

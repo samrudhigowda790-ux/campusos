@@ -2,12 +2,15 @@ import json
 import logging
 import time
 from dataclasses import dataclass
+from functools import lru_cache
+import httpx
 from google import genai
 from google.genai import types
 
 from app.core.config import get_settings
 
 logger = logging.getLogger(__name__)
+GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions"
 
 
 @dataclass
@@ -25,24 +28,45 @@ def _get_gemini_client() -> genai.Client | None:
     return genai.Client(api_key=settings.gemini_api_key)
 
 
-def generate_embedding(text: str) -> list[float] | None:
-    """Generate a 768-dim embedding vector using Gemini embedding model."""
-    client = _get_gemini_client()
-    if not client:
-        return None
+@lru_cache(maxsize=1)
+def _get_bge_embedder():
+    """Lazy-load local BAAI/bge-base-en-v1.5 (768-dim) embedder if installed."""
     settings = get_settings()
     try:
-        res = client.models.embed_content(
-            model=settings.gemini_embedding_model,
-            contents=text,
-            config=types.EmbedContentConfig(output_dimensionality=768),
+        from fastembed import TextEmbedding
+
+        return ("fastembed", TextEmbedding(model_name=settings.embedding_model))
+    except ImportError:
+        try:
+            from sentence_transformers import SentenceTransformer
+
+            return ("sentence_transformers", SentenceTransformer(settings.embedding_model))
+        except ImportError:
+            return None
+
+
+def generate_embedding(text: str, is_query: bool = False) -> list[float] | None:
+    """Generate a 768-dim embedding vector using local BAAI/bge-base-en-v1.5."""
+    try:
+        embedder = _get_bge_embedder()
+        if not embedder:
+            logger.warning("No local BGE embedding backend installed (fastembed or sentence-transformers).")
+            return None
+        settings = get_settings()
+        input_text = (
+            f"Represent this sentence for searching relevant passages: {text}"
+            if is_query and "bge" in settings.embedding_model.lower()
+            else text
         )
-        if res.embeddings and len(res.embeddings) > 0:
-            return list(res.embeddings[0].values)
+        kind, model = embedder
+        if kind == "fastembed":
+            vec = next(model.embed([input_text]), None)
+            return vec.tolist() if vec is not None else None
+        vec = model.encode(input_text, normalize_embeddings=True)
+        return vec.tolist()
     except Exception as exc:
-        logger.warning("Gemini embed_content failed: %s", type(exc).__name__)
+        logger.warning("Local BGE embedding failed: %s", type(exc).__name__)
         return None
-    return None
 
 
 def generate_rag_answer(question: str, chunks: list[dict]) -> RagResponse:
@@ -63,11 +87,11 @@ def generate_rag_answer(question: str, chunks: list[dict]) -> RagResponse:
             token_usage=0,
         )
 
-    client = _get_gemini_client()
-    if not client:
+    settings = get_settings()
+    if not settings.is_groq_configured:
         return RagResponse(
             answer=(
-                "Gemini API is not configured yet. Here are the top matching institutional passages retrieved "
+                "Groq API is not configured yet. Here are the top matching institutional passages retrieved "
                 "from the Knowledge Base (see citations below)."
             ),
             insufficient_evidence=False,
@@ -91,22 +115,31 @@ def generate_rag_answer(question: str, chunks: list[dict]) -> RagResponse:
         "campus documents do not provide sufficient evidence, and DO NOT fabricate any policies, dates, or rules."
     )
 
-    settings = get_settings()
     prompt = f"Question: {question}\n\nAuthorized Campus Sources:\n{context_text}"
     try:
-        response = client.models.generate_content(
-            model=settings.gemini_chat_model,
-            contents=prompt,
-            config=types.GenerateContentConfig(
-                system_instruction=system_instruction,
-                temperature=0.1,
-            ),
-        )
+        with httpx.Client(timeout=30.0) as http_client:
+            resp = http_client.post(
+                GROQ_CHAT_URL,
+                headers={
+                    "Authorization": f"Bearer {settings.groq_api_key}",
+                    "Content-Type": "application/json",
+                },
+                json={
+                    "model": settings.groq_chat_model,
+                    "messages": [
+                        {"role": "system", "content": system_instruction},
+                        {"role": "user", "content": prompt},
+                    ],
+                    "temperature": 0.1,
+                },
+            )
+            resp.raise_for_status()
+            data = resp.json()
     except Exception as exc:
-        logger.warning("Gemini generate_content (RAG) failed: %s", type(exc).__name__)
+        logger.warning("Groq chat completion failed: %s", type(exc).__name__)
         return RagResponse(
             answer=(
-                "AI answer generation is temporarily unavailable due to a Gemini API error. "
+                "AI answer generation is temporarily unavailable due to an LLM API error. "
                 "Here are the top matching institutional passages retrieved from the Knowledge Base (see citations below)."
             ),
             insufficient_evidence=False,
@@ -114,13 +147,14 @@ def generate_rag_answer(question: str, chunks: list[dict]) -> RagResponse:
             token_usage=0,
         )
 
-    answer_text = (response.text or "").strip()
+    choices = data.get("choices") or []
+    answer_text = (choices[0].get("message", {}).get("content") or "").strip() if choices else ""
     insufficient = any(
         phrase in answer_text.lower()
         for phrase in ["do not provide sufficient evidence", "cannot find", "not mentioned in the provided"]
     )
-    usage = getattr(response, "usage_metadata", None)
-    total_tokens = getattr(usage, "total_token_count", 0) if usage else 0
+    usage = data.get("usage") or {}
+    total_tokens = usage.get("total_tokens", 0) or 0
 
     return RagResponse(
         answer=answer_text,

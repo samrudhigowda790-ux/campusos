@@ -2,14 +2,16 @@
 
 import React, { useEffect, useState, useCallback } from "react";
 import Link from "next/link";
-import { Flag, Plus, Search, ShoppingBag, Tag } from "lucide-react";
+import { Flag, Plus, Search, ShoppingBag, ShoppingCart, Tag } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { EmptyState, ErrorState, LoadingState, SuccessBanner } from "@/components/ui/StateViews";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/components/AuthProvider";
+import { addToCart } from "@/lib/cart";
 
 interface Listing {
   id: string;
+  seller_id: string;
   title: string;
   description: string;
   category: string;
@@ -113,13 +115,28 @@ export default function MarketplacePage() {
               Verified student-to-student resale with mandatory 3-view photos and transparent pricing.
             </p>
           </div>
-          <Link
-            href="/marketplace/create"
-            className="inline-flex items-center justify-center gap-2 rounded-lg bg-amber-500 px-4 py-2.5 text-sm font-semibold text-slate-950 hover:bg-amber-400 transition"
-          >
-            <Plus className="h-4 w-4" />
-            Create Listing
-          </Link>
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              href="/marketplace/cart"
+              className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-700 px-3.5 py-2.5 text-sm font-medium text-slate-200 hover:bg-slate-800 transition"
+            >
+              <ShoppingCart className="h-4 w-4" />
+              Cart
+            </Link>
+            <Link
+              href="/marketplace/orders"
+              className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-700 px-3.5 py-2.5 text-sm font-medium text-slate-200 hover:bg-slate-800 transition"
+            >
+              Orders
+            </Link>
+            <Link
+              href="/marketplace/create"
+              className="inline-flex items-center justify-center gap-2 rounded-lg bg-amber-500 px-4 py-2.5 text-sm font-semibold text-slate-950 hover:bg-amber-400 transition"
+            >
+              <Plus className="h-4 w-4" />
+              Create Listing
+            </Link>
+          </div>
         </div>
 
         <div className="flex flex-col sm:flex-row gap-3">
@@ -214,13 +231,33 @@ export default function MarketplacePage() {
                     <ShoppingBag className="h-3.5 w-3.5 text-slate-500" />
                     {item.profiles?.full_name || "Campus Seller"}
                   </span>
-                  <button
-                    onClick={() => handleReport(item.id)}
-                    className="inline-flex items-center gap-1 text-slate-400 hover:text-rose-400 transition"
-                  >
-                    <Flag className="h-3.5 w-3.5" />
-                    Report
-                  </button>
+                  <div className="flex items-center gap-3">
+                    {user && item.seller_id !== user.id && (
+                      <button
+                        onClick={() => {
+                          addToCart({
+                            listing_id: item.id,
+                            title: item.title,
+                            asking_price: Number(item.asking_price),
+                            seller_id: item.seller_id,
+                            seller_name: item.profiles?.full_name || "Campus Seller",
+                          });
+                          setNotice(`Added "${item.title}" to cart.`);
+                        }}
+                        className="inline-flex items-center gap-1 text-amber-400 hover:text-amber-300 font-medium transition"
+                      >
+                        <ShoppingCart className="h-3.5 w-3.5" />
+                        Add
+                      </button>
+                    )}
+                    <button
+                      onClick={() => handleReport(item.id)}
+                      className="inline-flex items-center gap-1 text-slate-400 hover:text-rose-400 transition"
+                    >
+                      <Flag className="h-3.5 w-3.5" />
+                      Report
+                    </button>
+                  </div>
                 </div>
               </div>
             ))}

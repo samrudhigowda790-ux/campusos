@@ -69,7 +69,7 @@ export default function LandingPage() {
             </h1>
             <p className="mt-5 text-lg text-slate-400 leading-relaxed">
               Campus OS brings verified institutional documents, citation-backed AI assistance,
-              evidence search, and a transparent peer-to-peer marketplace into a single
+              and a transparent peer-to-peer marketplace into a single
               role-secured platform.
             </p>
             <div className="mt-8 flex flex-wrap gap-4">

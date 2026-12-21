@@ -3,11 +3,12 @@
 import React, { Suspense, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
-import { ArrowLeft, MessageSquare, Send, ShieldCheck } from "lucide-react";
+import { ArrowLeft, MessageSquare, Send, ShieldCheck, ShoppingCart } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/StateViews";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/components/AuthProvider";
+import { addToCart } from "@/lib/cart";
 
 interface ListingImage {
   id: string;
@@ -178,6 +179,31 @@ function ListingDetailContent() {
                 <p className="text-[11px] text-slate-500 pt-2">
                   Note: Product photographs undergo quality checks but do not prove authenticity or hidden condition. Private purchase invoices are never exposed publicly.
                 </p>
+                {user && listing.seller_id !== user.id && (
+                  <div className="pt-2 flex flex-wrap gap-3">
+                    <button
+                      onClick={() => {
+                        addToCart({
+                          listing_id: listing.id,
+                          title: listing.title,
+                          asking_price: Number(listing.asking_price),
+                          seller_id: listing.seller_id,
+                          seller_name: listing.profiles?.full_name || "Campus Seller",
+                        });
+                      }}
+                      className="inline-flex items-center gap-2 rounded-lg bg-amber-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-400"
+                    >
+                      <ShoppingCart className="h-3.5 w-3.5" />
+                      Add to Cart
+                    </button>
+                    <Link
+                      href="/marketplace/cart"
+                      className="inline-flex items-center gap-2 rounded-lg border border-slate-700 px-4 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800"
+                    >
+                      Go to Cart
+                    </Link>
+                  </div>
+                )}
               </div>
             </div>
 

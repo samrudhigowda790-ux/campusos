@@ -126,6 +126,36 @@ export default function KnowledgeBasePage() {
     }
   };
 
+  const handleReplace = async (docId: string, replacementFile: File) => {
+    setError(null);
+    setSuccess(null);
+    try {
+      const form = new FormData();
+      form.append("file", replacementFile);
+      const res = await apiFetch<{ chunks_indexed: number }>(`/api/v1/documents/${docId}/replace`, {
+        method: "POST",
+        body: form,
+      });
+      setSuccess(`Document replaced and re-indexed (${res.chunks_indexed} chunks).`);
+      loadDocs();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Document replacement failed.");
+    }
+  };
+
+  const handleDelete = async (docId: string, docTitle: string) => {
+    if (!window.confirm(`Delete "${docTitle}"? This removes the file and its indexed chunks.`)) return;
+    setError(null);
+    setSuccess(null);
+    try {
+      await apiFetch(`/api/v1/documents/${docId}`, { method: "DELETE" });
+      setSuccess("Document deleted.");
+      loadDocs();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Delete failed.");
+    }
+  };
+
   return (
     <AppShell>
       <div className="space-y-6">
@@ -276,6 +306,25 @@ export default function KnowledgeBasePage() {
                           Withdraw
                         </button>
                       )}
+                      <label className="text-xs px-2 py-1 rounded bg-slate-800 text-slate-200 hover:bg-slate-700 cursor-pointer">
+                        Replace
+                        <input
+                          type="file"
+                          accept=".pdf,.docx"
+                          className="hidden"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            if (f) handleReplace(doc.id, f);
+                            e.target.value = "";
+                          }}
+                        />
+                      </label>
+                      <button
+                        onClick={() => handleDelete(doc.id, doc.title)}
+                        className="text-xs px-2 py-1 rounded bg-rose-500/20 text-rose-300 hover:bg-rose-500/30"
+                      >
+                        Delete
+                      </button>
                     </div>
                   )}
                 </div>

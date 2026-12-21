@@ -10,7 +10,6 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
-  Search,
   Shield,
   ShoppingBag,
   X,
@@ -27,7 +26,6 @@ const STUDENT_NAV: NavItem[] = [
   { label: "Command Centre", href: "/dashboard", icon: LayoutDashboard },
   { label: "AI Campus Assistant", href: "/assistant", icon: Bot },
   { label: "Knowledge Base", href: "/knowledge", icon: BookOpen },
-  { label: "Evidence Explorer", href: "/evidence", icon: Search },
   { label: "Campus Marketplace", href: "/marketplace", icon: ShoppingBag },
 ];
 
@@ -38,7 +36,7 @@ const ADMIN_NAV: NavItem[] = [
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const { user, signOut } = useAuth();
+  const { user, loading, signOut } = useAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
 
   const renderLinks = (items: NavItem[]) =>
@@ -99,7 +97,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </nav>
 
         <div className="p-4 border-t border-slate-800/80">
-          {user ? (
+          {loading ? (
+            <p className="text-xs text-slate-400">Checking session...</p>
+          ) : user ? (
             <div className="flex items-center justify-between gap-2">
               <div className="min-w-0">
                 <p className="text-xs font-medium text-slate-200 truncate">{user.email}</p>

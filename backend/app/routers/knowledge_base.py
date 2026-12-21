@@ -106,10 +106,17 @@ async def upload_document(
                 "content": ch.content,
                 "token_count": ch.token_count,
                 "embedding": emb,
+                "embedding_model": settings.embedding_model,
             }
         )
     if chunk_rows:
         supabase.table("document_chunks").insert(chunk_rows).execute()
+
+    if existing.get("file_path") and existing["file_path"] != new_storage_path:
+        try:
+            supabase.storage.from_("campus-documents").remove([existing["file_path"]])
+        except Exception:
+            pass
 
     record_audit_log(
         admin.id,
@@ -166,21 +173,111 @@ def get_document_signed_url(
     return {"signed_url": signed.get("signedURL") or signed.get("signedUrl"), "expires_in_seconds": 300}
 
 
-@router.get("/evidence/search")
-def search_evidence(
-    user: Annotated[AuthenticatedUser, Depends(get_current_user)],
-    q: str = Query(..., min_length=2),
-    limit: int = Query(10, ge=1, le=25),
+@router.post("/documents/{doc_id}/replace")
+@limiter.limit("10/minute")
+async def replace_document(
+    request: Request,
+    doc_id: str,
+    admin: Annotated[AuthenticatedUser, Depends(require_admin)],
+    file: UploadFile = File(...),
+    version: str | None = Form(None),
 ) -> dict:
     supabase = get_supabase_admin()
-    query_emb = generate_embedding(q)
-    rpc_res = supabase.rpc(
-        "match_document_chunks",
+    existing_res = supabase.table("documents").select("id, title, file_path, version").eq("id", doc_id).maybe_single().execute()
+    existing = existing_res.data
+    if not existing:
+        raise HTTPException(status_code=404, detail="Document not found.")
+
+    settings = get_settings()
+    raw_bytes = await file.read()
+    try:
+        file_type = validate_document_upload(file.filename or "document.pdf", raw_bytes, settings.max_upload_size_mb)
+        pages = extract_pages(file_type, raw_bytes)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    if not pages:
+        raise HTTPException(status_code=400, detail="No readable text could be extracted from this document.")
+
+    chunks = chunk_pages(pages)
+    new_storage_path = f"docs/{doc_id}/{uuid.uuid4()}_{file.filename or f'document.{file_type}'}"
+    content_type = (
+        "application/pdf"
+        if file_type == "pdf"
+        else "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    )
+    supabase.storage.from_("campus-documents").upload(new_storage_path, raw_bytes, {"content-type": content_type})
+
+    updates = {
+        "file_path": new_storage_path,
+        "file_name": file.filename or f"document.{file_type}",
+        "file_type": file_type,
+        "file_size_bytes": len(raw_bytes),
+        "page_count": len(pages),
+        "version": version or existing.get("version") or "1.0",
+    }
+    doc_res = supabase.table("documents").update(updates).eq("id", doc_id).execute()
+
+    supabase.table("document_chunks").delete().eq("document_id", doc_id).execute()
+    chunk_rows = [
         {
-            "query_embedding": query_emb,
-            "query_text": q,
-            "match_count": limit,
-            "filter_department_id": None,
-        },
-    ).execute()
-    return {"query": q, "items": rpc_res.data or []}
+            "document_id": doc_id,
+            "chunk_index": ch.chunk_index,
+            "page_number": ch.page_number,
+            "section_title": ch.section_title,
+            "content": ch.content,
+            "token_count": ch.token_count,
+            "embedding": generate_embedding(ch.content),
+            "embedding_model": settings.embedding_model,
+        }
+        for ch in chunks
+    ]
+    if chunk_rows:
+        supabase.table("document_chunks").insert(chunk_rows).execute()
+
+    if existing.get("file_path") and existing["file_path"] != new_storage_path:
+        try:
+            supabase.storage.from_("campus-documents").remove([existing["file_path"]])
+        except Exception:
+            pass
+
+    record_audit_log(
+        admin.id,
+        "replace_document",
+        "document",
+        doc_id,
+        {"title": existing.get("title"), "chunks": len(chunk_rows)},
+        get_client_ip(request),
+    )
+    return {"item": (doc_res.data or [None])[0], "chunks_indexed": len(chunk_rows)}
+
+
+@router.delete("/documents/{doc_id}")
+def delete_document(
+    request: Request,
+    doc_id: str,
+    admin: Annotated[AuthenticatedUser, Depends(require_admin)],
+) -> dict:
+    supabase = get_supabase_admin()
+    existing_res = supabase.table("documents").select("id, title, file_path").eq("id", doc_id).maybe_single().execute()
+    existing = existing_res.data
+    if not existing:
+        raise HTTPException(status_code=404, detail="Document not found.")
+
+    supabase.table("document_chunks").delete().eq("document_id", doc_id).execute()
+    if existing.get("file_path"):
+        try:
+            supabase.storage.from_("campus-documents").remove([existing["file_path"]])
+        except Exception:
+            pass
+    supabase.table("documents").delete().eq("id", doc_id).execute()
+
+    record_audit_log(
+        admin.id,
+        "delete_document",
+        "document",
+        doc_id,
+        {"title": existing.get("title")},
+        get_client_ip(request),
+    )
+    return {"deleted": True, "id": doc_id}

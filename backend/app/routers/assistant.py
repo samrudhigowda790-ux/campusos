@@ -85,7 +85,7 @@ def ask_assistant(
         {"session_id": session_id, "role": "user", "content": payload.question}
     ).execute()
 
-    query_emb = generate_embedding(payload.question)
+    query_emb = generate_embedding(payload.question, is_query=True)
     rpc_res = supabase.rpc(
         "match_document_chunks",
         {

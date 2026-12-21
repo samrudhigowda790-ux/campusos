@@ -61,7 +61,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setLoading(false);
     });
 
-    const { data: listener } = supabase.auth.onAuthStateChange(() => {
+    const { data: listener } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === "INITIAL_SESSION") return;
+      if (event === "SIGNED_OUT" || !session) {
+        if (!active) return;
+        setUser(null);
+        setLoading(false);
+        return;
+      }
       fetchCurrentUser().then((me) => {
         if (!active) return;
         setUser(me);

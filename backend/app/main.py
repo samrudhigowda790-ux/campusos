@@ -12,7 +12,7 @@ settings = get_settings()
 app = FastAPI(
     title=settings.app_name,
     version="1.0.0",
-    description="Campus OS Backend API — Institutional Knowledge, AI Assistant, Evidence Search, and Student Marketplace.",
+    description="Campus OS Backend API — Institutional Knowledge, AI Assistant, and Student Marketplace.",
 )
 
 app.state.limiter = limiter
