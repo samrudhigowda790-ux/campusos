@@ -13,6 +13,10 @@ class RoleUpdateRequest(BaseModel):
     role_name: str = Field(..., pattern="^(student|admin)$")
 
 
+class UserStatusUpdateRequest(BaseModel):
+    is_active: bool
+
+
 class ReportModerationRequest(BaseModel):
     status: str = Field(..., pattern="^(reviewed|resolved|dismissed)$")
     remove_listing: bool = False
@@ -115,6 +119,50 @@ def update_user_role(
 
     record_audit_log(admin.id, "assign_role", "user", user_id, {"role": payload.role_name}, get_client_ip(request))
     return {"user_id": user_id, "role": payload.role_name}
+
+
+@router.patch("/users/{user_id}/status")
+def update_user_status(
+    user_id: str,
+    payload: UserStatusUpdateRequest,
+    request: Request,
+    admin: Annotated[AuthenticatedUser, Depends(require_admin)],
+) -> dict:
+    if user_id == admin.id and not payload.is_active:
+        raise HTTPException(status_code=400, detail="Administrators cannot deactivate their own account.")
+    supabase = get_supabase_admin()
+    res = supabase.table("profiles").update({"is_active": payload.is_active}).eq("id", user_id).execute()
+    if not res.data:
+        raise HTTPException(status_code=404, detail="User not found.")
+    record_audit_log(admin.id, "update_user_status", "user", user_id, {"is_active": payload.is_active}, get_client_ip(request))
+    return {"user_id": user_id, "is_active": payload.is_active}
+
+
+@router.get("/listings")
+def list_admin_listings(_: Annotated[AuthenticatedUser, Depends(require_admin)]) -> dict:
+    supabase = get_supabase_admin()
+    res = (
+        supabase.table("marketplace_listings")
+        .select("id, title, category, asking_price, status, created_at, seller_id, profiles!marketplace_listings_seller_id_fkey(email, full_name)")
+        .order("created_at", desc=True)
+        .limit(100)
+        .execute()
+    )
+    return {"items": res.data or []}
+
+
+@router.patch("/listings/{listing_id}/remove")
+def remove_admin_listing(
+    listing_id: str,
+    request: Request,
+    admin: Annotated[AuthenticatedUser, Depends(require_admin)],
+) -> dict:
+    supabase = get_supabase_admin()
+    res = supabase.table("marketplace_listings").update({"status": "removed"}).eq("id", listing_id).execute()
+    if not res.data:
+        raise HTTPException(status_code=404, detail="Listing not found.")
+    record_audit_log(admin.id, "remove_listing", "marketplace_listing", listing_id, {}, get_client_ip(request))
+    return {"item": res.data[0]}
 
 
 @router.get("/reports")

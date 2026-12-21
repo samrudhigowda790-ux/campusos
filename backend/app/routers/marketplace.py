@@ -358,6 +358,163 @@ def report_listing(
     return {"item": (res.data or [None])[0]}
 
 
+class CheckoutItemRequest(BaseModel):
+    listing_id: str
+    quantity: int = Field(..., ge=1, le=50)
+
+
+class CheckoutRequest(BaseModel):
+    items: list[CheckoutItemRequest] = Field(..., min_length=1, max_length=50)
+    notes: str | None = Field(default=None, max_length=500)
+
+
+class OrderStatusUpdateRequest(BaseModel):
+    status: str = Field(..., pattern="^(confirmed|completed|cancelled)$")
+
+
+@router.post("/checkout", status_code=status.HTTP_201_CREATED)
+@limiter.limit("10/minute")
+def checkout_cart(
+    request: Request,
+    payload: CheckoutRequest,
+    user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+) -> dict:
+    merged_qty: dict[str, int] = {}
+    for item in payload.items:
+        merged_qty[item.listing_id] = merged_qty.get(item.listing_id, 0) + item.quantity
+
+    supabase = get_supabase_admin()
+    listing_ids = list(merged_qty.keys())
+    listings_res = (
+        supabase.table("marketplace_listings")
+        .select("id, title, asking_price, status, seller_id")
+        .in_("id", listing_ids)
+        .execute()
+    )
+    listings_by_id = {row["id"]: row for row in (listings_res.data or [])}
+
+    grouped_by_seller: dict[str, list[dict]] = {}
+    for lid, qty in merged_qty.items():
+        listing = listings_by_id.get(lid)
+        if not listing:
+            raise HTTPException(status_code=404, detail=f"Listing {lid} not found.")
+        if listing["status"] != "active":
+            raise HTTPException(status_code=400, detail=f"Listing '{listing['title']}' is not available.")
+        if listing["seller_id"] == user.id:
+            raise HTTPException(status_code=400, detail=f"Cannot purchase your own listing '{listing['title']}'.")
+
+        unit_price = round(float(listing["asking_price"]), 2)
+        line_total = round(unit_price * qty, 2)
+        grouped_by_seller.setdefault(listing["seller_id"], []).append(
+            {
+                "listing_id": lid,
+                "listing_title": listing["title"],
+                "quantity": qty,
+                "unit_price": unit_price,
+                "line_total": line_total,
+            }
+        )
+
+    orders_payload = [
+        {
+            "seller_id": seller_id,
+            "total_amount": round(sum(i["line_total"] for i in items), 2),
+            "notes": payload.notes,
+            "items": items,
+        }
+        for seller_id, items in grouped_by_seller.items()
+    ]
+
+    rpc_res = supabase.rpc(
+        "create_marketplace_orders_atomic",
+        {"p_buyer_id": user.id, "p_orders": orders_payload},
+    ).execute()
+    created_orders = rpc_res.data or []
+
+    record_audit_log(
+        user.id,
+        "checkout_orders",
+        "marketplace_order",
+        None,
+        {"order_count": len(created_orders)},
+        get_client_ip(request),
+    )
+    return {"orders": created_orders}
+
+
+@router.get("/orders")
+def list_orders(
+    user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+    role: str = Query("all", pattern="^(all|buyer|seller)$"),
+) -> dict:
+    supabase = get_supabase_admin()
+    query = supabase.table("marketplace_orders").select(
+        "*, marketplace_order_items(*)"
+    )
+    if role == "buyer":
+        query = query.eq("buyer_id", user.id)
+    elif role == "seller":
+        query = query.eq("seller_id", user.id)
+    else:
+        query = query.or_(f"buyer_id.eq.{user.id},seller_id.eq.{user.id}")
+
+    res = query.order("created_at", desc=True).limit(100).execute()
+    return {"items": res.data or []}
+
+
+@router.patch("/orders/{order_id}/status")
+def update_order_status(
+    request: Request,
+    order_id: str,
+    payload: OrderStatusUpdateRequest,
+    user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+) -> dict:
+    supabase = get_supabase_admin()
+    order_res = supabase.table("marketplace_orders").select("*").eq("id", order_id).maybe_single().execute()
+    order = order_res.data
+    if not order:
+        raise HTTPException(status_code=404, detail="Order not found.")
+
+    is_buyer = order["buyer_id"] == user.id
+    is_seller = order["seller_id"] == user.id
+    if not (is_buyer or is_seller or user.is_admin):
+        raise HTTPException(status_code=403, detail="Not authorized to update this order.")
+
+    current_status = order["status"]
+    next_status = payload.status
+
+    if next_status in {"confirmed", "completed"} and not is_seller:
+        raise HTTPException(status_code=403, detail="Only the seller can confirm or complete an order.")
+
+    allowed_transitions = {
+        "pending": {"confirmed", "cancelled"},
+        "confirmed": {"completed", "cancelled"},
+        "completed": set(),
+        "cancelled": set(),
+    }
+    if next_status not in allowed_transitions.get(current_status, set()):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid order status transition from '{current_status}' to '{next_status}'.",
+        )
+
+    upd_res = (
+        supabase.table("marketplace_orders")
+        .update({"status": next_status})
+        .eq("id", order_id)
+        .execute()
+    )
+    record_audit_log(
+        user.id,
+        "update_order_status",
+        "marketplace_order",
+        order_id,
+        {"from": current_status, "to": next_status},
+        get_client_ip(request),
+    )
+    return {"item": (upd_res.data or [None])[0]}
+
+
 @router.get("/listings/{listing_id}/messages")
 def get_listing_messages(
     listing_id: str,
@@ -395,3 +552,160 @@ def send_listing_message(
         .execute()
     )
     return {"item": (res.data or [None])[0]}
+
+
+class CheckoutItemRequest(BaseModel):
+    listing_id: str
+    quantity: int = Field(..., ge=1, le=50)
+
+
+class CheckoutRequest(BaseModel):
+    items: list[CheckoutItemRequest] = Field(..., min_length=1, max_length=50)
+    notes: str | None = Field(default=None, max_length=500)
+
+
+class OrderStatusUpdateRequest(BaseModel):
+    status: str = Field(..., pattern="^(confirmed|completed|cancelled)$")
+
+
+@router.post("/checkout", status_code=status.HTTP_201_CREATED)
+@limiter.limit("10/minute")
+def checkout_cart(
+    request: Request,
+    payload: CheckoutRequest,
+    user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+) -> dict:
+    merged_qty: dict[str, int] = {}
+    for item in payload.items:
+        merged_qty[item.listing_id] = merged_qty.get(item.listing_id, 0) + item.quantity
+
+    supabase = get_supabase_admin()
+    listing_ids = list(merged_qty.keys())
+    listings_res = (
+        supabase.table("marketplace_listings")
+        .select("id, title, asking_price, status, seller_id")
+        .in_("id", listing_ids)
+        .execute()
+    )
+    listings_by_id = {row["id"]: row for row in (listings_res.data or [])}
+
+    grouped_by_seller: dict[str, list[dict]] = {}
+    for lid, qty in merged_qty.items():
+        listing = listings_by_id.get(lid)
+        if not listing:
+            raise HTTPException(status_code=404, detail=f"Listing {lid} not found.")
+        if listing["status"] != "active":
+            raise HTTPException(status_code=400, detail=f"Listing '{listing['title']}' is not available.")
+        if listing["seller_id"] == user.id:
+            raise HTTPException(status_code=400, detail=f"Cannot purchase your own listing '{listing['title']}'.")
+
+        unit_price = round(float(listing["asking_price"]), 2)
+        line_total = round(unit_price * qty, 2)
+        grouped_by_seller.setdefault(listing["seller_id"], []).append(
+            {
+                "listing_id": lid,
+                "listing_title": listing["title"],
+                "quantity": qty,
+                "unit_price": unit_price,
+                "line_total": line_total,
+            }
+        )
+
+    orders_payload = [
+        {
+            "seller_id": seller_id,
+            "total_amount": round(sum(i["line_total"] for i in items), 2),
+            "notes": payload.notes,
+            "items": items,
+        }
+        for seller_id, items in grouped_by_seller.items()
+    ]
+
+    rpc_res = supabase.rpc(
+        "create_marketplace_orders_atomic",
+        {"p_buyer_id": user.id, "p_orders": orders_payload},
+    ).execute()
+    created_orders = rpc_res.data or []
+
+    record_audit_log(
+        user.id,
+        "checkout_orders",
+        "marketplace_order",
+        None,
+        {"order_count": len(created_orders)},
+        get_client_ip(request),
+    )
+    return {"orders": created_orders}
+
+
+@router.get("/orders")
+def list_orders(
+    user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+    role: str = Query("all", pattern="^(all|buyer|seller)$"),
+) -> dict:
+    supabase = get_supabase_admin()
+    query = supabase.table("marketplace_orders").select(
+        "*, marketplace_order_items(*)"
+    )
+    if role == "buyer":
+        query = query.eq("buyer_id", user.id)
+    elif role == "seller":
+        query = query.eq("seller_id", user.id)
+    else:
+        query = query.or_(f"buyer_id.eq.{user.id},seller_id.eq.{user.id}")
+
+    res = query.order("created_at", desc=True).limit(100).execute()
+    return {"items": res.data or []}
+
+
+@router.patch("/orders/{order_id}/status")
+def update_order_status(
+    request: Request,
+    order_id: str,
+    payload: OrderStatusUpdateRequest,
+    user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+) -> dict:
+    supabase = get_supabase_admin()
+    order_res = supabase.table("marketplace_orders").select("*").eq("id", order_id).maybe_single().execute()
+    order = order_res.data
+    if not order:
+        raise HTTPException(status_code=404, detail="Order not found.")
+
+    is_buyer = order["buyer_id"] == user.id
+    is_seller = order["seller_id"] == user.id
+    if not (is_buyer or is_seller or user.is_admin):
+        raise HTTPException(status_code=403, detail="Not authorized to update this order.")
+
+    current_status = order["status"]
+    next_status = payload.status
+
+    if next_status in {"confirmed", "completed"} and not is_seller:
+        raise HTTPException(status_code=403, detail="Only the seller can confirm or complete an order.")
+
+    allowed_transitions = {
+        "pending": {"confirmed", "cancelled"},
+        "confirmed": {"completed", "cancelled"},
+        "completed": set(),
+        "cancelled": set(),
+    }
+    if next_status not in allowed_transitions.get(current_status, set()):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid order status transition from '{current_status}' to '{next_status}'.",
+        )
+
+    upd_res = (
+        supabase.table("marketplace_orders")
+        .update({"status": next_status})
+        .eq("id", order_id)
+        .execute()
+    )
+    record_audit_log(
+        user.id,
+        "update_order_status",
+        "marketplace_order",
+        order_id,
+        {"from": current_status, "to": next_status},
+        get_client_ip(request),
+    )
+    return {"item": (upd_res.data or [None])[0]}

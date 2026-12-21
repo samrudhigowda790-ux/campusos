@@ -5,7 +5,7 @@ import { AuthProvider } from "@/components/AuthProvider";
 export const metadata: Metadata = {
   title: "Campus OS — Intelligent Campus Management & Student Marketplace",
   description:
-    "Unified institutional knowledge, AI campus assistant, evidence explorer, and transparent student-to-student marketplace.",
+    "Unified institutional knowledge, AI campus assistant, and transparent student-to-student marketplace.",
 };
 
 export default function RootLayout({

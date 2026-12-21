@@ -18,6 +18,10 @@ class Settings(BaseSettings):
     gemini_chat_model: str = "gemini-2.5-flash"
     gemini_embedding_model: str = "gemini-embedding-001"
 
+    groq_api_key: str = ""
+    groq_chat_model: str = "openai/gpt-oss-20b"
+    embedding_model: str = "BAAI/bge-base-en-v1.5"
+
     max_upload_size_mb: int = 15
     rate_limit_per_minute: int = 60
 
@@ -42,6 +46,10 @@ class Settings(BaseSettings):
     @property
     def is_gemini_configured(self) -> bool:
         return bool(self.gemini_api_key and "your-gemini-api-key" not in self.gemini_api_key)
+
+    @property
+    def is_groq_configured(self) -> bool:
+        return bool(self.groq_api_key and "your-groq-api-key" not in self.groq_api_key)
 
 
 @lru_cache
